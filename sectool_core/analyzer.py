@@ -36,6 +36,8 @@ class RequestAnalyzer:
         self.xss_patterns = {
             "reflected": r"<script>|alert\(|onerror=|onload=|javascript:",
             "dom_based": r"document\.|window\.|location\.|eval\(",
+            "dangerous_chars": [r"<", r">", r"\"", r"'", r"`", r";", r"\("],
+            "dom_sinks": [r"innerHTML", r"document\.write", r"eval\(", r"setTimeout\(", r"location\.href"]
         }
 
         # Common test payloads for recommendations

