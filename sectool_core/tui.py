@@ -21,10 +21,10 @@ def print_notification(url, analysis):
     console.print()
 
     # Determine color based on priority
-    if analysis['priority'] == 'high':
+    if analysis.get('priority') == 'high':
         color = "red"
         icon = "🔴"
-    elif analysis['priority'] == 'medium':
+    elif analysis.get('priority') == 'medium':
         color = "yellow"
         icon = "🟡"
     else:
@@ -35,11 +35,14 @@ def print_notification(url, analysis):
     content = f"[bold]{icon} New Request Analyzed[/bold]\n"
     content += f"[dim]{url[:80]}[/dim]\n\n"
 
-    if analysis['sql_analysis']['vulnerable']:
-        content += f"[red]⚠️ SQLi Potential: {analysis['sql_analysis'].get('db_type', 'Unknown')}[/red]\n"
+    # Support both old and new analysis keys
+    sql = analysis.get('server_analysis', analysis.get('sql_analysis', {}))
+    if sql.get('vulnerable'):
+        content += f"[red]⚠️ Server Injection Potential: {sql.get('db_type', sql.get('vuln_type', 'Unknown'))}[/red]\n"
 
-    if analysis['xss_analysis']['vulnerable']:
-        content += f"[yellow]⚠️ XSS Potential: {len(analysis['xss_analysis']['reflections'])} reflections[/yellow]\n"
+    xss = analysis.get('xss_analysis', {})
+    if xss.get('vulnerable'):
+        content += f"[yellow]⚠️ XSS Potential: {len(xss.get('reflections', []))} reflections[/yellow]\n"
 
     content += f"\n[dim]→ Type 'show {analysis.get('session_id', 'latest')}' for details[/dim]"
 
@@ -107,14 +110,15 @@ def show_main_dashboard():
 
 
 def show_session_details(session_id):
-    """Display detailed analysis for a session"""
+    """Display detailed analysis for a session and return copyable items"""
     from .storage import StorageManager
     storage = StorageManager()
     session = storage.get_session(session_id)
+    copyable_items = []
 
     if not session:
         console.print(f"[red]Session {session_id} not found[/red]")
-        return
+        return copyable_items
 
     console.clear()
     console.print(Panel.fit(
@@ -129,7 +133,7 @@ def show_session_details(session_id):
     console.print(f"[bold]Time:[/bold] {session['timestamp']}")
     console.print()
 
-    analysis = session['analysis']
+    analysis = session.get('analysis', {})
 
     # Injection points
     if analysis.get('injection_points'):
@@ -141,30 +145,30 @@ def show_session_details(session_id):
 
         for point in analysis['injection_points'][:10]:
             points_table.add_row(
-                point['location'],
-                point['name'],
-                point['value'][:30],
-                point['type']
+                point.get('location', ''),
+                point.get('name', ''),
+                str(point.get('value', ''))[:30],
+                point.get('type', '')
             )
 
         console.print(points_table)
         console.print()
 
-    # SQL Analysis
-    sql = analysis.get('sql_analysis', {})
+    # SQL/Server Analysis
+    sql = analysis.get('server_analysis', analysis.get('sql_analysis', {}))
     if sql.get('vulnerable'):
         console.print(Panel(
-            f"[red]⚠️ POTENTIAL SQL INJECTION DETECTED[/red]\n"
-            f"Database: {sql.get('db_type', 'Unknown')}\n"
+            f"[red]⚠️ POTENTIAL SERVER INJECTION DETECTED[/red]\n"
+            f"Type: {sql.get('vuln_type', 'Unknown')} | Database: {sql.get('db_type', 'Unknown')}\n"
             f"Confidence: {sql.get('confidence', 'low')}\n"
             f"Errors: {', '.join(sql.get('error_messages', [])[:3])}",
-            title="🐍 SQL Analysis",
+            title="🐍 Server Analysis",
             border_style="red"
         ))
     else:
         console.print(Panel(
-            "[green]✅ No SQL injection indicators detected[/green]",
-            title="🐍 SQL Analysis",
+            "[green]✅ No server-side injection indicators detected[/green]",
+            title="🐍 Server Analysis",
             border_style="green"
         ))
     console.print()
@@ -193,7 +197,10 @@ def show_session_details(session_id):
         rec_table.add_column("#", style="dim", width=3)
         rec_table.add_column("Payload", style="cyan")
 
-        for i, rec in enumerate(analysis['recommendations'][:10], 1):
+        for i, rec in enumerate(analysis['recommendations'][:15], 1):
+            # Try to extract just the payload if formatted as "Context: payload"
+            actual_payload = rec.split(": ", 1)[1] if ": " in rec else rec
+            copyable_items.append(actual_payload)
             rec_table.add_row(str(i), rec)
 
         console.print(rec_table)
@@ -202,20 +209,26 @@ def show_session_details(session_id):
     # Quick copy options
     console.print("[bold]Quick Copy:[/bold]")
     console.print("  [cyan]copy <number>[/cyan] - Copy payload number to clipboard")
-    console.print("  [cyan]copy all[/cyan]       - Copy all payloads")
     console.print()
+
+    return copyable_items
 
 
 def show_payloads(payload_type):
-    """Display available payloads"""
+    """Display available payloads and return list for copying"""
     import json
     import os
 
     payload_file = f'payloads/{payload_type}.json'
+    copyable_items = []
 
     if os.path.exists(payload_file):
-        with open(payload_file, 'r') as f:
-            payloads = json.load(f)
+        try:
+            with open(payload_file, 'r') as f:
+                payloads = json.load(f)
+        except json.JSONDecodeError:
+            console.print(f"[red]⚠️ Error parsing {payload_file}. Using defaults.[/red]\n")
+            payloads = get_default_payloads(payload_type)
     else:
         payloads = get_default_payloads(payload_type)
 
@@ -226,36 +239,61 @@ def show_payloads(payload_type):
     ))
     console.print()
 
-    # Create categories
-    if isinstance(payloads, dict):
+    # 1. Handle NEW Comprehensive Format (has "payloads" array)
+    if isinstance(payloads, dict) and "payloads" in payloads:
+        table = Table(box=box.SIMPLE)
+        table.add_column("#", style="dim", width=3)
+        table.add_column("Lvl", style="magenta", width=3)
+        table.add_column("Category", style="yellow")
+        table.add_column("Payload", style="cyan")
+
+        for i, item in enumerate(payloads["payloads"], 1):
+            payload_str = item.get("payload", "")
+            copyable_items.append(payload_str)
+            table.add_row(str(i), str(item.get("level", "-")), item.get("category", "General"), payload_str)
+
+        console.print(table)
+
+    # 2. Handle OLD Dictionary Format (categories as keys)
+    elif isinstance(payloads, dict):
+        idx = 1
         for category, items in payloads.items():
             table = Table(title=f"📁 {category}", box=box.SIMPLE)
             table.add_column("#", style="dim", width=3)
             table.add_column("Payload", style="cyan")
             table.add_column("Description", style="dim")
 
-            for i, item in enumerate(items, 1):
+            for item in items:
                 if isinstance(item, dict):
-                    table.add_row(str(i), item.get('payload', ''), item.get('description', '')[:40])
+                    p_str = item.get('payload', '')
+                    d_str = item.get('description', '')[:40]
                 else:
-                    table.add_row(str(i), item, "")
+                    p_str = item
+                    d_str = ""
+
+                copyable_items.append(p_str)
+                table.add_row(str(idx), p_str, d_str)
+                idx += 1
 
             console.print(table)
             console.print()
     else:
-        # Simple list
+        # 3. Simple list fallback
         table = Table(box=box.SIMPLE)
         table.add_column("#", style="dim", width=3)
         table.add_column("Payload", style="cyan")
 
         for i, payload in enumerate(payloads, 1):
+            copyable_items.append(payload)
             table.add_row(str(i), payload)
 
         console.print(table)
 
     console.print()
     console.print("[bold]Usage:[/bold]")
-    console.print(f"  [cyan]copy {payload_type} <number>[/cyan] - Copy payload to clipboard")
+    console.print(f"  [cyan]copy <number>[/cyan] - Copy payload to clipboard")
+
+    return copyable_items
 
 
 def get_default_payloads(payload_type):

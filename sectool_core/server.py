@@ -7,7 +7,6 @@ from .analyzer import RequestAnalyzer
 from .storage import StorageManager
 from .tui import print_notification
 
-
 class SecToolHandler(BaseHTTPRequestHandler):
     """Simple HTTP handler without Flask dependencies"""
 
@@ -35,6 +34,9 @@ class SecToolHandler(BaseHTTPRequestHandler):
                 # Store
                 storage = StorageManager()
                 session_id = storage.save_request(data, analysis)
+
+                # FIX: Inject session_id so the UI knows what to tell you to type
+                analysis['session_id'] = session_id
 
                 # Print to terminal
                 print_notification(data['request']['url'], analysis)
@@ -98,8 +100,11 @@ class SecToolHandler(BaseHTTPRequestHandler):
         payload_file = f'payloads/{payload_type}.json'
 
         if os.path.exists(payload_file):
-            with open(payload_file, 'r') as f:
-                payloads = json.load(f)
+            try:
+                with open(payload_file, 'r') as f:
+                    payloads = json.load(f)
+            except json.JSONDecodeError:
+                payloads = self.get_default_payloads(payload_type)
         else:
             payloads = self.get_default_payloads(payload_type)
 
@@ -131,7 +136,6 @@ class SecToolHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         """Suppress default logging"""
         pass
-
 
 def start_server(port=8083):
     """Start the HTTP server"""

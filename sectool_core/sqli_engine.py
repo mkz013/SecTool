@@ -1,4 +1,5 @@
 # sectool_core/sqli_engine.py
+import json
 import re
 
 class SqliEngine:
@@ -34,3 +35,22 @@ class SqliEngine:
             "confidence": "high" if vulnerable else "low",
             "error_messages": matched_errors
         }
+
+    def get_payloads_by_dbms(db_type, level=None):
+        """Get payloads filtered by database type and level"""
+        with open('payloads/sqli.json') as f:
+            library = json.load(f)
+
+        payloads = []
+        for payload in library['payloads']:
+            if db_type in payload['dbms']:
+                if level is None or payload['level'] <= level:
+                    payloads.append(payload)
+
+        return payloads
+
+    def get_testing_workflow(self):
+        """Get sequential testing workflow"""
+        with open('payloads/sqli.json') as f:
+            library = json.load(f)
+        return library['testing_workflow']

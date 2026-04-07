@@ -293,6 +293,29 @@ class RequestAnalyzer:
 
         return result
 
+    # Add to analyzer.py - XSS severity scoring
+
+    def calculate_xss_severity(self, working_payloads):
+        """Calculate severity based on payload weights"""
+        total_weight = 0
+        techniques_found = []
+
+        for payload in working_payloads:
+            weight = self.get_payload_weight(payload)
+            total_weight += weight
+            techniques_found.append(payload.get('technique'))
+
+        if total_weight >= 70:
+            return "CRITICAL - Multiple advanced bypasses work"
+        elif total_weight >= 50:
+            return "HIGH - WAF bypass or expert vector works"
+        elif total_weight >= 30:
+            return "MEDIUM - Basic alerts work"
+        elif total_weight >= 10:
+            return "LOW - Only passive reflection detected"
+        else:
+            return "INFO - No XSS indicators"
+
     def determine_xss_context(self, body: str, payload: str) -> str:
         """Determine where payload is reflected"""
         payload_lower = payload.lower()
