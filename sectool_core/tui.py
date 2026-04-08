@@ -47,7 +47,7 @@ def print_notification(url, analysis):
     if xss.get('vulnerable'):
         content += f"[yellow]⚠️ XSS Potential: {len(xss.get('reflections', []))} reflections[/yellow]\n"
 
-    content += f"\n[dim]→ Type 'target {analysis.get('session_id', 'latest')}' to launch active modules[/dim]"
+    content += f"\n[dim]→ Type 'target' (or 'target {analysis.get('session_id', 'latest')}') to launch active modules[/dim]"
 
     console.print(Panel(content, border_style=color, title="SecTool Alert"))
 

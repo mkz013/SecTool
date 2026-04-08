@@ -44,11 +44,15 @@ def main():
     from sectool_core.storage import StorageManager
 
     storage = StorageManager()
+    
+    # Track last session for quick access
+    last_session_id = None
 
     # Main command loop
     console.print()
     console.print("[bold green]✅ SecTool Ready![/bold green]")
     console.print("[dim]Load the Burp extension and right-click any request → Send to SecTool[/dim]")
+    console.print("[dim]Tip: Type 'target' (without ID) to use the latest session![/dim]")
     console.print()
 
     while True:
@@ -66,8 +70,24 @@ def main():
                 session_id = cmd.split(' ')[1]
                 show_session_details(session_id)
 
-            elif cmd.startswith('target ') or cmd.startswith('attack '):
-                session_id = cmd.split(' ')[1]
+            elif cmd.startswith('target ') or cmd.startswith('attack ') or cmd == 'target' or cmd == 'attack':
+                # Allow 'target' without ID to use latest session
+                if cmd in ['target', 'attack']:
+                    # Get the most recent session
+                    import glob as glob_module
+                    session_files = glob_module.glob('sessions/*.json')
+                    if not session_files:
+                        console.print("[red]No sessions found. Send a request from Burp first.[/red]")
+                        continue
+                    
+                    # Sort by modification time, get newest
+                    session_files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+                    session_id = os.path.basename(session_files[0]).replace('.json', '')
+                    console.print(f"[dim]→ Using latest session: {session_id}[/dim]")
+                else:
+                    session_id = cmd.split(' ')[1]
+                
+                last_session_id = session_id
                 launch_attack_menu(session_id)
 
             elif cmd.startswith('payloads '):
@@ -93,7 +113,8 @@ def main():
                 console.print("""
 [bold]Commands:[/bold]
   [cyan]refresh[/cyan] or [cyan]ls[/cyan]     - Show main dashboard
-  [cyan]target <id>[/cyan]         - Lock onto a session and open Active Attack Menu
+  [cyan]target[/cyan]              - Launch attack menu for latest session
+  [cyan]target <id>[/cyan]         - Lock onto a specific session for attacks
   [cyan]show <id>[/cyan]           - Show passive session details only
   [cyan]payloads xss[/cyan]        - Show XSS payloads
   [cyan]payloads sqli[/cyan]       - Show SQLi payloads

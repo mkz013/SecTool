@@ -65,13 +65,22 @@ class ActiveScanner:
                 if inject_param and p_name == inject_param:
                     p_value = inject_value
 
-                if p_type == 'URL':
+                # Parameter types from Burp: 0=URL, 1=Body, 2=Cookie
+                if p_type == 0 or p_type == 'URL':  # URL parameter
                     params[p_name] = p_value
-                elif p_type == 'Body':
+                elif p_type == 1 or p_type == 'Body':  # Body parameter
                     if isinstance(data, dict):
                         data[p_name] = p_value
                     elif headers.get("Content-Type") == "application/json":
                         data = json.dumps({p_name: p_value})
+                elif p_type == 2:  # Cookie - add to headers
+                    if 'Cookie' in headers:
+                        # Update existing cookie
+                        cookies = dict(c.split('=', 1) for c in headers['Cookie'].split('; '))
+                        cookies[p_name] = p_value
+                        headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in cookies.items())
+                    else:
+                        headers['Cookie'] = f'{p_name}={p_value}'
 
             return {
                 "method": method,
@@ -127,7 +136,11 @@ class ActiveScanner:
 
         for p in parameters:
             p_name = p.get('name')
-            p_type = p.get('type', 'unknown')
+            p_type_int = p.get('type', 'unknown')
+            
+            # Map Burp parameter types to human-readable names
+            type_map = {0: 'URL', 1: 'Body', 2: 'Cookie'}
+            p_type = type_map.get(p_type_int, str(p_type_int))
 
             # Generate unique canary
             canary = f"mkz{uuid.uuid4().hex[:8]}"
@@ -158,13 +171,34 @@ class ActiveScanner:
                     if not req_args:
                         continue
 
+                    if debug_mode:
+                        console.print(f"  [dim]Request URL: {req_args.get('url')}[/dim]")
+                        console.print(f"  [dim]Request params: {req_args.get('params')}[/dim]")
+
                     console.print(f"  [dim]Submitting payload {payload_idx+1}/{len(test_payloads)}...[/dim]", end=" ")
                     response = self.session.request(**req_args, timeout=self.timeout)
                     resp_text = response.text
                     resp_headers = dict(response.headers)
+                    
+                    if debug_mode:
+                        console.print(f"[dim]Response length: {len(resp_text)} chars[/dim]")
+                        # Show a snippet of the response around where we'd expect the payload
+                        if p_name in resp_text or canary in resp_text or payload in resp_text:
+                            console.print(f"[dim]Response contains parameter name or payload![/dim]")
+                        else:
+                            # Show first 200 chars of response
+                            console.print(f"[dim]Response preview: {resp_text[:200]}...[/dim]")
 
                     # Check REFLECTED in immediate response
-                    if payload in resp_text:
+                    # First check if the plain canary is there at all
+                    canary_found = canary in resp_text
+                    payload_found = payload in resp_text
+                    
+                    if debug_mode:
+                        console.print(f"[dim]Canary '{canary}' in response: {canary_found}[/dim]")
+                        console.print(f"[dim]Payload in response: {payload_found}[/dim]")
+                    
+                    if payload_found:
                         idx = resp_text.find(payload)
                         context = resp_text[max(0, idx-40):min(len(resp_text), idx+len(payload)+40)]
                         
@@ -182,7 +216,7 @@ class ActiveScanner:
                         })
                         break  # Found vuln, no need to test more
                         
-                    elif canary in resp_text:
+                    elif canary_found:
                         if best_reflected["status"] == "Safe":
                             best_reflected = {
                                 "status": "[yellow]Reflected (filtered)[/yellow]",
