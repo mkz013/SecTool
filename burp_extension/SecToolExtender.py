@@ -3,7 +3,7 @@
 from burp import IBurpExtender, IContextMenuFactory
 from javax.swing import JMenuItem
 from java.net import URL, HttpURLConnection
-from java.io import DataOutputStream, InputStreamReader, BufferedReader
+from java.io import DataOutputStream
 from java.lang import Thread, Runnable
 import json
 
@@ -14,7 +14,7 @@ class BurpExtender(IBurpExtender, IContextMenuFactory):
         self._helpers = callbacks.getHelpers()
         callbacks.setExtensionName("SecTool Tracker Integration")
         callbacks.registerContextMenuFactory(self)
-        print("SecTool Extension Loaded. Ready to send traffic to localhost:8083")
+        print("🚀 SecTool Extension Loaded. Ready to send traffic to localhost:8083")
 
     def createMenuItems(self, invocation):
         self.context = invocation
@@ -45,10 +45,15 @@ class SenderRunnable(Runnable):
             http_service = self.message_info.getHttpService()
             request_info = self.helpers.analyzeRequest(http_service, self.message_info.getRequest())
 
-            # Parse Request
+            # Parse Request Metadata
             req_url = str(request_info.getUrl())
             req_method = request_info.getMethod()
             req_headers = list(request_info.getHeaders())
+
+            # Extract Raw Request Body (CRITICAL FIX)
+            req_offset = request_info.getBodyOffset()
+            req_bytes = self.message_info.getRequest()
+            req_body = self.helpers.bytesToString(req_bytes[req_offset:])
 
             # Parse Response (if available)
             resp_body = ""
@@ -77,7 +82,8 @@ class SenderRunnable(Runnable):
                     "url": req_url,
                     "method": req_method,
                     "headers": req_headers,
-                    "parameters": params
+                    "parameters": params,
+                    "body": req_body  # Added request body to payload
                 },
                 "response": {
                     "status": resp_status,
@@ -88,7 +94,7 @@ class SenderRunnable(Runnable):
 
             self.send_webhook(payload)
         except Exception as e:
-            print("SecTool Error: " + str(e))
+            print("SecTool Request Parsing Error: " + str(e))
 
     def send_webhook(self, data):
         try:
@@ -101,11 +107,13 @@ class SenderRunnable(Runnable):
 
             json_data = json.dumps(data)
             output_stream = DataOutputStream(conn.getOutputStream())
-            output_stream.writeBytes(json_data)
+
+            # CRITICAL FIX: Safe encoding for payloads with non-ASCII chars
+            output_stream.write(json_data.encode("UTF-8"))
             output_stream.flush()
             output_stream.close()
 
             # Read response to complete the HTTP transaction
             conn.getResponseCode()
         except Exception as e:
-            print("Could not connect to SecTool at 8083. Is the terminal running?")
+            print("SecTool Connection Error: Could not connect to 8083. Is the terminal running?")

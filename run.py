@@ -38,6 +38,7 @@ def main():
         show_main_dashboard,
         show_session_details,
         show_payloads,
+        launch_attack_menu,
         console
     )
     from sectool_core.storage import StorageManager
@@ -65,6 +66,10 @@ def main():
                 session_id = cmd.split(' ')[1]
                 show_session_details(session_id)
 
+            elif cmd.startswith('target ') or cmd.startswith('attack '):
+                session_id = cmd.split(' ')[1]
+                launch_attack_menu(session_id)
+
             elif cmd.startswith('payloads '):
                 ptype = cmd.split(' ')[1]
                 if ptype in ['xss', 'sqli']:
@@ -88,10 +93,11 @@ def main():
                 console.print("""
 [bold]Commands:[/bold]
   [cyan]refresh[/cyan] or [cyan]ls[/cyan]     - Show main dashboard
-  [cyan]show <id>[/cyan]          - Show session details
-  [cyan]payloads xss[/cyan]       - Show XSS payloads
-  [cyan]payloads sqli[/cyan]      - Show SQLi payloads
-  [cyan]quit[/cyan]               - Exit
+  [cyan]target <id>[/cyan]         - Lock onto a session and open Active Attack Menu
+  [cyan]show <id>[/cyan]           - Show passive session details only
+  [cyan]payloads xss[/cyan]        - Show XSS payloads
+  [cyan]payloads sqli[/cyan]       - Show SQLi payloads
+  [cyan]quit[/cyan]                - Exit
                 """)
 
             else:

@@ -1,5 +1,6 @@
 # sectool_core/tui.py
 from rich.console import Console
+from rich.prompt import Prompt
 from rich.table import Table
 from rich.panel import Panel
 from rich.layout import Layout
@@ -8,12 +9,14 @@ from rich.text import Text
 from rich import box
 import threading
 from datetime import datetime
-
+from .active_attack import ActiveScanner
 console = Console()
 
 # Global storage for live updates
 live_sessions = []
 current_analysis = None
+
+
 
 
 def print_notification(url, analysis):
@@ -44,7 +47,7 @@ def print_notification(url, analysis):
     if xss.get('vulnerable'):
         content += f"[yellow]⚠️ XSS Potential: {len(xss.get('reflections', []))} reflections[/yellow]\n"
 
-    content += f"\n[dim]→ Type 'show {analysis.get('session_id', 'latest')}' for details[/dim]"
+    content += f"\n[dim]→ Type 'target {analysis.get('session_id', 'latest')}' to launch active modules[/dim]"
 
     console.print(Panel(content, border_style=color, title="SecTool Alert"))
 
@@ -101,11 +104,12 @@ def show_main_dashboard():
 
     console.print()
     console.print("[bold]Commands:[/bold]")
-    console.print("  [cyan]show <id>[/cyan]  - Show detailed analysis")
-    console.print("  [cyan]payloads xss[/cyan]  - Show XSS payloads")
-    console.print("  [cyan]payloads sqli[/cyan] - Show SQLi payloads")
-    console.print("  [cyan]refresh[/cyan]       - Refresh dashboard")
-    console.print("  [cyan]quit[/cyan]          - Exit")
+    console.print("  [cyan]target <id>[/cyan]    - Lock onto a session and open Active Attack Menu")
+    console.print("  [cyan]show <id>[/cyan]      - View passive session details only")
+    console.print("  [cyan]payloads xss[/cyan]   - Show XSS payloads")
+    console.print("  [cyan]payloads sqli[/cyan]  - Show SQLi payloads")
+    console.print("  [cyan]refresh[/cyan]        - Refresh dashboard")
+    console.print("  [cyan]quit[/cyan]           - Exit")
     console.print()
 
 
@@ -294,6 +298,66 @@ def show_payloads(payload_type):
     console.print(f"  [cyan]copy <number>[/cyan] - Copy payload to clipboard")
 
     return copyable_items
+
+
+def launch_attack_menu(session_id: str):
+    """Unified Command Center for a Target"""
+    from .storage import StorageManager
+    
+    storage = StorageManager()
+    session = storage.get_session(session_id)
+    
+    if not session:
+        console.print(f"[red]Session {session_id} not found.[/red]")
+        return
+
+    # Clear screen and show a mini-summary of the target
+    console.clear()
+    console.print(Panel.fit(
+        f"[bold red]🎯 TARGET ACQUIRED: Session {session_id}[/bold red]\n"
+        f"[bold]URL:[/bold] {session.get('url')}\n"
+        f"[bold]Method:[/bold] {session.get('method')}\n"
+        f"[bold]Params:[/bold] {', '.join([p.get('name') for p in session.get('request', {}).get('parameters', [])])}",
+        border_style="red"
+    ))
+    
+    # Immediately show the attack modules
+    console.print("\n[bold]Available Attack Modules:[/bold]")
+    console.print("  [cyan]1.[/cyan] Active XSS Canary Verification")
+    console.print("  [cyan]2.[/cyan] Active SQLi Testing [dim](Pending)[/dim]")
+    console.print("  [cyan]3.[/cyan] Send to SQLMap Wrapper")
+    console.print("  [cyan]4.[/cyan] FUV & RCE Checks [dim](Pending)[/dim]")
+    console.print("  [cyan]5.[/cyan] Fuzz with ffuf Wrapper")
+    console.print("  [cyan]9.[/cyan] View Passive Details")
+    console.print("  [cyan]0.[/cyan] Back to Dashboard\n")
+
+    choice = Prompt.ask("[bold yellow]Select module[/bold yellow]", choices=["0", "1", "2", "3", "4", "5", "9"])
+
+    scanner = ActiveScanner()
+
+    if choice == "1":
+        scanner.run_xss_verification(session)
+        launch_attack_menu(session_id)  # Loop back to menu when done
+    elif choice == "2":
+        console.print("[yellow]Active SQLi module not built yet.[/yellow]")
+        input("Press Enter to continue...")
+        launch_attack_menu(session_id)
+    elif choice == "3":
+        scanner.launch_sqlmap(session)
+        launch_attack_menu(session_id)
+    elif choice == "4":
+        console.print("[yellow]FUV & RCE module not built yet.[/yellow]")
+        input("Press Enter to continue...")
+        launch_attack_menu(session_id)
+    elif choice == "5":
+        scanner.launch_ffuf(session)
+        launch_attack_menu(session_id)
+    elif choice == "9":
+        show_session_details(session_id)
+        input("\nPress Enter to return to target menu...")
+        launch_attack_menu(session_id)
+    elif choice == "0":
+        show_main_dashboard()
 
 
 def get_default_payloads(payload_type):
