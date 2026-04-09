@@ -173,6 +173,8 @@ class ActiveScanner:
         """Refactored XSS verification with Reflected & Stored capabilities."""
         req_data = session_data.get('request', {})
         parameters = req_data.get('parameters', [])
+        original_url = req_data.get('url', '')
+        method = req_data.get('method', 'GET').upper()
 
         if not parameters:
             console.print("[yellow]No parameters found in this request to test.[/yellow]")
@@ -189,22 +191,28 @@ class ActiveScanner:
             canary = f"mkz_probe_{uuid.uuid4().hex[:6]}"
 
             # ---------------------------------------------------------
-            # 1. Send the Probe
+            # 1. Send the Probe & Capture Immediate Response
             # ---------------------------------------------------------
             req_args = self.build_request_args(session_data, inject_param=param_name, inject_value=canary)
             if not req_args:
                 continue
 
-            # Submit the payload
-            self.session.request(**req_args, timeout=self.timeout)
+            try:
+                # We MUST capture the immediate response for Reflected XSS
+                probe_resp = self.session.request(**req_args, timeout=self.timeout)
+                combined_html = probe_resp.text
+            except Exception as e:
+                console.print(f"[red]Probe failed: {e}[/red]")
+                continue
 
-            # Fetch all possible reflection locations and combine the HTML
-            combined_html = ""
+            # Fetch secondary locations (for Stored XSS) and append HTML
             for check_url in urls_to_check:
+                # Don't re-fetch if it's a GET request to the exact same URL
+                if method == 'GET' and check_url == original_url:
+                    continue
                 try:
-                    # We use GET to check the stored pages
                     check_resp = self.session.get(check_url, headers=req_args.get('headers', {}), timeout=self.timeout)
-                    combined_html += check_resp.text
+                    combined_html += "\n" + check_resp.text
                 except Exception:
                     pass
 
@@ -233,33 +241,45 @@ class ActiveScanner:
             for payload in targeted_payloads:
                 formatted_payload = payload.format(canary=canary)
 
-                # Submit the actual exploit
                 strike_args = self.build_request_args(session_data, inject_param=param_name,
                                                       inject_value=formatted_payload)
                 if not strike_args:
                     continue
-                self.session.request(**strike_args, timeout=self.timeout)
 
-                # Validate if it executed on any of the check URLs
+                try:
+                    # Capture immediate response
+                    strike_resp = self.session.request(**strike_args, timeout=self.timeout)
+                    strike_html = strike_resp.text
+                except Exception:
+                    continue
+
                 exploited = False
-                for check_url in urls_to_check:
-                    try:
-                        validate_resp = self.session.get(check_url, headers=strike_args.get('headers', {}),
-                                                         timeout=self.timeout)
-                        if formatted_payload in validate_resp.text:
-                            vulnerabilities_found.append({
-                                "param": param_name,
-                                "payload": formatted_payload,
-                                "context": context,
-                            })
-                            console.print(
-                                f"[bold red]🚨 BOOM! Executed Payload: '{formatted_payload}' on parameter '{param_name}'[/bold red]")
-                            exploited = True
-                            break  # Break the validation loop
-                    except Exception:
-                        pass
+
+                # Check immediate response first (Reflected XSS)
+                if formatted_payload in strike_html:
+                    exploited = True
+                else:
+                    # Check stored URLs (Stored XSS)
+                    for check_url in urls_to_check:
+                        if method == 'GET' and check_url == original_url:
+                            continue
+                        try:
+                            validate_resp = self.session.get(check_url, headers=strike_args.get('headers', {}),
+                                                             timeout=self.timeout)
+                            if formatted_payload in validate_resp.text:
+                                exploited = True
+                                break
+                        except Exception:
+                            pass
 
                 if exploited:
+                    vulnerabilities_found.append({
+                        "param": param_name,
+                        "payload": formatted_payload,
+                        "context": context,
+                    })
+                    console.print(
+                        f"[bold red]🚨 BOOM! Executed Payload: '{formatted_payload}' on parameter '{param_name}'[/bold red]")
                     break  # Stop trying payloads for this parameter, we owned it
 
         if vulnerabilities_found:
@@ -304,18 +324,27 @@ class ActiveScanner:
         """Reconstructs the request, optionally injecting a payload into a specific parameter"""
         try:
             req_data = session_data.get('request', {})
-            url = req_data.get('url')
+            raw_url = req_data.get('url')
             method = req_data.get('method', 'GET').upper()
 
-            if not url:
+            if not raw_url:
                 raise ValueError("Missing URL in session data")
+
+            # --- CRITICAL FIX: Clean the URL ---
+            # We must strip the query string from the URL because 'requests'
+            # will rebuild it using the 'params' dictionary.
+            parsed_url = urlparse(raw_url)
+            from urllib.parse import urlunparse
+            clean_url = urlunparse((parsed_url.scheme, parsed_url.netloc, parsed_url.path, '', '', ''))
 
             # Reconstruct headers
             headers = {}
             for h in req_data.get('headers', []):
                 if not h.startswith("Content-Length:") and ": " in h:
                     k, v = h.split(": ", 1)
-                    headers[k] = v
+                    # Drop the host header to prevent SNI mismatch errors
+                    if k.lower() != 'host':
+                        headers[k] = v
 
             # Reconstruct parameters/body
             params = {}
@@ -356,7 +385,7 @@ class ActiveScanner:
                         del headers["Content-Type"]
                     return {
                         "method": method,
-                        "url": url,
+                        "url": clean_url,  # <-- Using clean URL
                         "headers": headers,
                         "params": params,
                         "files": files
@@ -400,7 +429,7 @@ class ActiveScanner:
 
             return {
                 "method": method,
-                "url": url,
+                "url": clean_url,  # <-- Using clean URL
                 "headers": headers,
                 "params": params,
                 "data": data
@@ -408,7 +437,6 @@ class ActiveScanner:
         except Exception as e:
             console.print(f"[red]Error building request arguments: {e}[/red]")
             return {}
-
     def _build_raw_request_file(self, session_data, filename="temp_req.txt", inject_fuzz=False):
         """Converts Burp JSON data back into a raw HTTP request file."""
         req = session_data.get('request', {})
